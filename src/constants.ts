@@ -78,3 +78,21 @@ export const ENABLE_ZIGZAG_DETECTION =
 
 /** Port for the health HTTP server. Default 3000. */
 export const HEALTH_PORT = parseInt(process.env.HEALTH_PORT || process.env.PORT || '3000', 10);
+
+export type ScreenshotAntidetect = 'off' | 'rebrowser' | 'stealth';
+
+function parseScreenshotAntidetect(raw: string | undefined): ScreenshotAntidetect {
+    const v = (raw ?? 'off').toLowerCase();
+    if (v === 'rebrowser' || v === 'stealth') return v;
+    return 'off';
+}
+
+/**
+ * Which browser to use for screenshots.
+ * - `rebrowser`: patched Puppeteer (hides the DevTools automation leak). `npm run dev` defaults to this.
+ * - `stealth`: puppeteer-extra-plugin-stealth. Kept separate; stacking it on rebrowser is itself detectable.
+ * - `off`: stock Puppeteer. Production leaves this unset.
+ */
+export const SCREENSHOT_ANTIDETECT: ScreenshotAntidetect = parseScreenshotAntidetect(
+    process.env.SCREENSHOT_ANTIDETECT,
+);

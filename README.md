@@ -22,6 +22,8 @@ Watcher polls the API for positions, stores them in SQLite, and runs detection e
 
 Screenshots use Puppeteer’s bundled Chrome. Install it once with `npm run install:browser` (or `npx puppeteer browsers install chrome`) so the app can capture flight-path images; otherwise posts are text-only.
 
+`npm run dev` launches that browser through `rebrowser-puppeteer`, which patches the automation signals (the DevTools `Runtime.enable` leak, `navigator.webdriver`, and the automation infobar) that Cloudflare uses to recognize Puppeteer. Set `SCREENSHOT_ANTIDETECT=stealth` to try `puppeteer-extra-plugin-stealth` instead, or `SCREENSHOT_ANTIDETECT=off` for stock Puppeteer. Production does not set this and stays on stock Puppeteer. The two modes are separate on purpose: the stealth plugin rewrites browser internals from JavaScript, and stacking that on the patched build is easier to detect than either one alone. Neither mode changes the IP address the request comes from, so a hosting IP can still get Turnstile. A challenge page is not uploaded.
+
 To test without posting, set `BLUESKY_DEBUG=true` or `BLUESKY_DRY_RUN=true` in `.env`; the app will print each message to the terminal instead of posting to Bluesky. Leave both unset (or false) to post for real. `npm run dev` runs with debug mode on (no posting) by default.
 
 In `.env`, set `ENABLE_CIRCLING_DETECTION=false` to disable circling (circling defaults to **on**). Set `ENABLE_ZIGZAG_DETECTION=true` or `1` to enable zig-zag (imaging); it defaults to **off**.
