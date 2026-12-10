@@ -30,15 +30,25 @@ export function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: n
 }
 
 export function calculateCentroid(coords: { lat: number; lon: number }[]): { lat: number; lon: number } {
+    const valid = coords.filter(
+        (c) =>
+            typeof c.lat === 'number' &&
+            typeof c.lon === 'number' &&
+            Number.isFinite(c.lat) &&
+            Number.isFinite(c.lon),
+    );
+    if (valid.length === 0) {
+        return { lat: 0, lon: 0 };
+    }
+
     let totalLat = 0;
     let totalLon = 0;
-
-    coords.forEach((coord) => {
+    for (const coord of valid) {
         totalLat += coord.lat;
         totalLon += coord.lon;
-    });
+    }
 
-    return { lat: totalLat / coords.length, lon: totalLon / coords.length };
+    return { lat: totalLat / valid.length, lon: totalLon / valid.length };
 }
 
 /** Web Mercator (EPSG:3857), same as airplanes.live / OSM. */
@@ -73,14 +83,21 @@ export function getBoundsZoomCenter(
     viewportHeightPx: number,
     paddingFactor = 1.15,
 ): { lat: number; lon: number; zoom: number } {
-    if (points.length === 0) {
+    const valid = points.filter(
+        (p) =>
+            typeof p.lat === 'number' &&
+            typeof p.lon === 'number' &&
+            Number.isFinite(p.lat) &&
+            Number.isFinite(p.lon),
+    );
+    if (valid.length === 0) {
         return { lat: 0, lon: 0, zoom: 2 };
     }
     let xMin = Infinity,
         xMax = -Infinity,
         yMin = Infinity,
         yMax = -Infinity;
-    for (const p of points) {
+    for (const p of valid) {
         const { x, y } = latLonToWebMercator(p.lat, p.lon);
         xMin = Math.min(xMin, x);
         xMax = Math.max(xMax, x);

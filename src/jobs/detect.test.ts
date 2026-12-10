@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { calculateCurviness, getCirclingSegment, getCircleSegmentForCentroid } from './detect';
+import {
+    calculateCurviness,
+    getCirclingSegment,
+    getRecentCentroidSegment,
+    RECENT_CENTROID_MS,
+} from './detect';
 
 describe('calculateCurviness', () => {
     it('returns 0 for empty segment', () => {
@@ -118,29 +123,107 @@ describe('getCirclingSegment', () => {
     });
 });
 
-describe('getCircleSegmentForCentroid', () => {
-    it('returns full segment when cumulative turn never reaches 720°', () => {
-        const segment = [
-            { lat: 34, lon: -118, timestamp: 0 },
-            { lat: 34.01, lon: -118, timestamp: 30000 },
-            { lat: 34.01, lon: -117.99, timestamp: 60000 },
-        ];
-        const sub = getCircleSegmentForCentroid(segment);
-        expect(sub).toHaveLength(segment.length);
+describe('getRecentCentroidSegment', () => {
+    it('keeps only airborne points from the last 5 minutes', () => {
+        const now = 1_000_000;
+        const coords = withAlt(
+            [
+                { lat: 40.73, lon: -111.645, timestamp: now - 20 * 60 * 1000, r: 'N1' },
+                { lat: 40.72, lon: -111.64, timestamp: now - 10 * 60 * 1000, r: 'N1' },
+                { lat: 40.57, lon: -111.8, timestamp: now - 3 * 60 * 1000, r: 'N1' },
+                { lat: 40.571, lon: -111.801, timestamp: now - 30 * 1000, r: 'N1' },
+            ],
+            5000,
+        );
+        const recent = getRecentCentroidSegment(coords, now, RECENT_CENTROID_MS);
+        expect(recent).toHaveLength(2);
+        expect(recent[0].lat).toBeCloseTo(40.57);
+        expect(recent[1].lat).toBeCloseTo(40.571);
     });
 
-    it('returns slice from circle-start when path has enough cumulative turn', () => {
-        const base = 0;
-        const segment = [
-            { lat: 34, lon: -118, timestamp: base },
-            { lat: 34.01, lon: -118, timestamp: base + 60000 },
-            { lat: 34.02, lon: -118, timestamp: base + 120000 },
-            { lat: 34.02, lon: -117.99, timestamp: base + 180000 },
-            { lat: 34.01, lon: -117.99, timestamp: base + 240000 },
-            { lat: 34, lon: -118, timestamp: base + 300000 },
+    it('excludes ground points inside the window', () => {
+        const now = 1_000_000;
+        const coords = [
+            { lat: 40.57, lon: -111.8, timestamp: now - 60_000, r: 'N1', alt_baro: 0 },
+            { lat: 40.571, lon: -111.801, timestamp: now - 30_000, r: 'N1', alt_baro: 5000 },
         ];
-        const sub = getCircleSegmentForCentroid(segment);
-        expect(sub.length).toBeLessThanOrEqual(segment.length);
-        expect(sub.length).toBeGreaterThanOrEqual(2);
+        const recent = getRecentCentroidSegment(coords, now);
+        expect(recent).toHaveLength(1);
+        expect(recent[0].lat).toBeCloseTo(40.571);
+    });
+
+    it('ignores a far stale orbit outside the 5-minute window (a0de7f-style)', () => {
+        const now = Date.now();
+        const coords: {
+            lat: number;
+            lon: number;
+            timestamp: number;
+            r: string;
+            alt_baro: number | null;
+        }[] = [];
+        // Stale Lambs Canyon orbit 20+ minutes ago
+        for (let i = 0; i < 40; i++) {
+            const t = (i / 10) * 2 * Math.PI;
+            coords.push({
+                lat: 40.7301 + 0.01 * Math.cos(t),
+                lon: -111.6454 + 0.01 * Math.sin(t),
+                timestamp: now - 25 * 60 * 1000 + i * 5000,
+                r: 'N1',
+                alt_baro: 6000,
+            });
+        }
+        // Live southern orbit in the last few minutes
+        for (let i = 0; i < 30; i++) {
+            const t = (i / 12) * 2 * Math.PI;
+            coords.push({
+                lat: 40.57 + 0.015 * Math.cos(t),
+                lon: -111.8 + 0.015 * Math.sin(t),
+                timestamp: now - 4 * 60 * 1000 + i * 5000,
+                r: 'N1',
+                alt_baro: 5975,
+            });
+        }
+        const recent = getRecentCentroidSegment(coords, now);
+        const meanLat = recent.reduce((s, p) => s + p.lat, 0) / recent.length;
+        const meanLon = recent.reduce((s, p) => s + p.lon, 0) / recent.length;
+        expect(Math.hypot(meanLat - 40.57, meanLon - -111.8)).toBeLessThan(0.03);
+        expect(Math.hypot(meanLat - 40.7301, meanLon - -111.6454)).toBeGreaterThan(0.1);
+    });
+});
+
+describe('getCirclingSegment anchoring', () => {
+    it('prefers a recent nearby orbit over an older far one', () => {
+        const base = Date.now() - 30 * 60 * 1000;
+        const pts: { lat: number; lon: number; timestamp: number; r: string }[] = [];
+        // Old far orbit (enough turn to qualify on its own)
+        for (let i = 0; i <= 50; i++) {
+            const t = (i / 50) * 2 * Math.PI * 5;
+            pts.push({
+                lat: 40.73 + 0.008 * Math.cos(t),
+                lon: -111.645 + 0.008 * Math.sin(t),
+                timestamp: base + i * 10000,
+                r: 'N1',
+            });
+        }
+        // Transit then recent nearby orbit
+        const liveBase = base + 20 * 60 * 1000;
+        for (let i = 0; i <= 50; i++) {
+            const t = (i / 50) * 2 * Math.PI * 5;
+            pts.push({
+                lat: 40.57 + 0.008 * Math.cos(t),
+                lon: -111.8 + 0.008 * Math.sin(t),
+                timestamp: liveBase + i * 10000,
+                r: 'N1',
+            });
+        }
+        const live = pts[pts.length - 1];
+        const result = getCirclingSegment(withAlt(pts, 5000), 40 * 60 * 1000, {
+            lat: live.lat,
+            lon: live.lon,
+        });
+        expect(result).not.toBeNull();
+        const meanLat = result!.segment.reduce((s, p) => s + p.lat, 0) / result!.segment.length;
+        const meanLon = result!.segment.reduce((s, p) => s + p.lon, 0) / result!.segment.length;
+        expect(Math.hypot(meanLat - 40.57, meanLon - -111.8)).toBeLessThan(0.05);
     });
 });

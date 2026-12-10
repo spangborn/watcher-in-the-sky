@@ -6,7 +6,12 @@ import {
     wasPostedRecently,
     recordPosted,
 } from '../database/database';
-import { calculateCentroid, computeBearing } from '../helpers/coordinateUtils';
+import {
+    calculateCentroid,
+    computeBearing,
+    distanceMeters,
+    getBoundsZoomCenter,
+} from '../helpers/coordinateUtils';
 import { isNearbyAirport, reverse, getClosestLandmark } from '../pelias/pelias';
 import { postToBluesky } from '../bluesky/bluesky';
 import { TAR1090_URL, TOTAL_CHANGE, TIME_WINDOW } from '../constants';
@@ -25,10 +30,24 @@ const GROUND_ALT_FT = 0;
 const MIN_CIRCLE_WINDOW_MS = 5 * 60 * 1000;
 /** Step (ms) when sliding to find most curvy segment. */
 const CIRCLE_WINDOW_STEP_MS = 2 * 60 * 1000;
+/**
+ * Circling windows / circular cores farther than this from the live aircraft are ignored.
+ * a0de7f posted ~22km from the real path (Lambs Canyon vs actual orbit) — this guards that miss.
+ */
+const MAX_ANCHOR_DISTANCE_M = 12_000;
 
 export interface CurvyPeriodLogInfo {
     minutes: number;
     seconds: string;
+}
+
+function hasValidLatLon(c: { lat: number | null; lon: number | null }): c is { lat: number; lon: number } {
+    return (
+        typeof c.lat === 'number' &&
+        typeof c.lon === 'number' &&
+        Number.isFinite(c.lat) &&
+        Number.isFinite(c.lon)
+    );
 }
 
 /** Filter to airborne positions only (alt_baro > 0). */
@@ -37,23 +56,32 @@ function filterAirborne<T extends { alt_baro?: number | null }>(coords: T[]): T[
 }
 
 /**
- * Find the segment within recent coords that has the highest curviness (and meets the circling threshold).
- * Uses a sliding window so the centroid/screenshot is centered on the actual circling, not a straight segment.
+ * Find the segment within recent coords that meets the circling threshold.
+ * Prefer the most recent qualifying window (latest end time); tie-break on higher curviness.
+ * When `anchor` is set (live lat/lon), windows whose mean is farther than MAX_ANCHOR_DISTANCE_M
+ * are skipped so we don't post a stale orbit while the aircraft is somewhere else.
  */
 export function getCirclingSegment(
     coords: { lat: number; lon: number; timestamp: number; r: string | null; alt_baro: number | null }[],
     timeWindow: number,
+    anchor?: { lat: number; lon: number },
 ): {
     segment: { lat: number; lon: number; timestamp: number }[];
     curviness: number;
     logInfo?: CurvyPeriodLogInfo;
 } | null {
-    const airborne = filterAirborne(coords);
+    const airborne = filterAirborne(coords).filter(hasValidLatLon);
     if (airborne.length < 2) return null;
 
     const segment = airborne.map((c) => ({ lat: c.lat, lon: c.lon, timestamp: c.timestamp }));
+    const anchorPt = anchor && hasValidLatLon(anchor) ? anchor : segment[segment.length - 1];
 
-    let best: { segment: typeof segment; curviness: number; logInfo: CurvyPeriodLogInfo } | null = null;
+    let best: {
+        segment: typeof segment;
+        curviness: number;
+        logInfo: CurvyPeriodLogInfo;
+        endTs: number;
+    } | null = null;
 
     for (let i = 0; i < segment.length - 1; i++) {
         const t0 = segment[i].timestamp;
@@ -73,13 +101,21 @@ export function getCirclingSegment(
             if (curviness < TOTAL_CHANGE) continue;
             const first = window[0];
             const last = window[window.length - 1];
+            // Require the whole window near the aircraft (not a span from an old far orbit to now).
+            if (
+                distanceMeters(first.lat, first.lon, anchorPt.lat, anchorPt.lon) > MAX_ANCHOR_DISTANCE_M ||
+                distanceMeters(last.lat, last.lon, anchorPt.lat, anchorPt.lon) > MAX_ANCHOR_DISTANCE_M
+            ) {
+                continue;
+            }
             const windowMs = last.timestamp - first.timestamp;
             const logInfo: CurvyPeriodLogInfo = {
                 minutes: Math.floor(windowMs / 60000),
                 seconds: ((windowMs % 60000) / 1000).toFixed(0),
             };
-            if (!best || curviness > best.curviness) {
-                best = { segment: window, curviness, logInfo };
+            const endTs = last.timestamp;
+            if (!best || endTs > best.endTs || (endTs === best.endTs && curviness > best.curviness)) {
+                best = { segment: window, curviness, logInfo, endTs };
             }
         }
     }
@@ -107,33 +143,36 @@ export function calculateCurviness(segment: { lat: number; lon: number }[]): num
     return Math.abs(totalChange);
 }
 
-/** Cumulative turn (degrees) at which we consider the aircraft "in the circle" for centroid. */
-const CIRCLE_START_TURN_DEG = 720;
+/**
+ * Advisory Circular's `recent_centroid`: mean/frame from airborne positions in the last 5 minutes.
+ * Keeps location + screenshot on where the aircraft is now, not an older high-curviness orbit.
+ */
+export const RECENT_CENTROID_MS = 5 * 60 * 1000;
 
 /**
- * Find the "circle start" index: first index where cumulative signed bearing-delta sum reaches ±720°.
- * Returns the segment from that index to end for centroid.
+ * Positions used for centroid and screenshot framing (AC `recent_centroid`).
+ * Falls back to the latest valid airborne points if nothing falls inside the window.
  */
-export function getCircleSegmentForCentroid(
-    segment: { lat: number; lon: number; timestamp: number }[],
+export function getRecentCentroidSegment(
+    coords: { lat: number; lon: number; timestamp: number; alt_baro?: number | null }[],
+    now: number,
+    windowMs: number = RECENT_CENTROID_MS,
 ): { lat: number; lon: number; timestamp: number }[] {
-    if (segment.length < 2) return segment;
+    const airborne = filterAirborne(coords).filter(hasValidLatLon);
+    if (airborne.length === 0) return [];
 
-    let cumulative = 0;
-    for (let i = 1; i < segment.length; i++) {
-        const { lat: lat1, lon: lon1 } = segment[i - 1];
-        const { lat: lat2, lon: lon2 } = segment[i];
-        const bearing1 = computeBearing(lat1, lon1, lat2, lon2);
-        const bearing2 = i > 1 ? computeBearing(segment[i - 2].lat, segment[i - 2].lon, lat1, lon1) : 0;
-        let diff = bearing2 - bearing1;
-        if (diff > 180) diff -= 360;
-        if (diff < -180) diff += 360;
-        cumulative += diff;
-        if (Math.abs(cumulative) >= CIRCLE_START_TURN_DEG) {
-            return segment.slice(i);
-        }
-    }
-    return segment;
+    const cutoff = now - windowMs;
+    const recent = airborne
+        .filter((c) => c.timestamp > cutoff)
+        .map((c) => ({ lat: c.lat, lon: c.lon, timestamp: c.timestamp }));
+    if (recent.length > 0) return recent;
+
+    // Clock skew / sparse history: use the newest points we have.
+    return airborne.slice(-Math.min(airborne.length, 30)).map((c) => ({
+        lat: c.lat,
+        lon: c.lon,
+        timestamp: c.timestamp,
+    }));
 }
 
 /**
@@ -164,8 +203,14 @@ export async function detectCirclingAircraft(nextCheckInMs?: number, aircraftDat
             // Retrieve the recent coordinates from the database
             const recentCoords = await getRecentCoordinates(hex, cutoff);
 
-            // Single 25-minute window, airborne only
-            const curvyPeriod = getCirclingSegment(recentCoords, TIME_WINDOW);
+            const liveAnchor =
+                typeof lat === 'number' &&
+                typeof lon === 'number' &&
+                Number.isFinite(lat) &&
+                Number.isFinite(lon)
+                    ? { lat, lon }
+                    : undefined;
+            const curvyPeriod = getCirclingSegment(recentCoords, TIME_WINDOW, liveAnchor);
 
             if (curvyPeriod?.logInfo && curvyPeriod.curviness > TOTAL_CHANGE / 4) {
                 const regFromCoords = recentCoords[0]?.r?.trim();
@@ -180,9 +225,18 @@ export async function detectCirclingAircraft(nextCheckInMs?: number, aircraftDat
 
             if (curvyPeriod && isCircling(curvyPeriod.segment)) {
                 incrementCircling();
-                const { segment } = curvyPeriod;
-                const centroidSegment = getCircleSegmentForCentroid(segment);
-                const centroid = calculateCentroid(centroidSegment);
+                // AC-style location: last-5-min airborne centroid. Screenshot: bounds-fit that same segment.
+                const recentSegment = getRecentCentroidSegment(recentCoords, now);
+                const framingSegment =
+                    recentSegment.length > 0
+                        ? recentSegment
+                        : curvyPeriod.segment.map((c) => ({
+                              lat: c.lat,
+                              lon: c.lon,
+                              timestamp: c.timestamp,
+                          }));
+                const centroid = calculateCentroid(framingSegment);
+                const frame = getBoundsZoomCenter(framingSegment, 1200, 800, 1.25);
 
                 try {
                     const isNearAirport = await isNearbyAirport(centroid.lat, centroid.lon, {});
@@ -215,9 +269,8 @@ export async function detectCirclingAircraft(nextCheckInMs?: number, aircraftDat
                 }
 
                 const dateStr = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-                const link = `${TAR1090_URL}?icao=${hex}&showTrace=${dateStr}&zoom=13&lat=${centroid.lat.toFixed(4)}&lon=${centroid.lon.toFixed(4)}`;
-                // Screenshot URL is separate: center and zoom for framing.
-                const screenshotUrl = `${TAR1090_URL}?icao=${hex}&showTrace=${dateStr}&zoom=13&lat=${centroid.lat.toFixed(4)}&lon=${centroid.lon.toFixed(4)}&hideButtons&hideSidebar&screenshot&nowebgl`;
+                const link = `${TAR1090_URL}?icao=${hex}&showTrace=${dateStr}&zoom=${frame.zoom}&lat=${frame.lat.toFixed(4)}&lon=${frame.lon.toFixed(4)}`;
+                const screenshotUrl = `${TAR1090_URL}?icao=${hex}&showTrace=${dateStr}&zoom=${frame.zoom}&lat=${frame.lat.toFixed(4)}&lon=${frame.lon.toFixed(4)}&hideButtons&hideSidebar&screenshot&nowebgl`;
 
                 log.success(`Found circling aircraft ${hex}: ${log.link(link)}`);
                 const screenshot_data = await captureScreenshot(hex, screenshotUrl);
