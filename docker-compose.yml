@@ -6,6 +6,7 @@ services:
             target: base
         volumes:
             - ./src:/home/node/app/src
+            - ./public:/home/node/app/public
             - ./nodemon.json:/home/node/app/nodemon.json
             - aircraft_db:/home/node/app/data
         container_name: watcher-in-the-sky

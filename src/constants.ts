@@ -32,8 +32,8 @@ export const BLUESKY_DEBUG = process.env.BLUESKY_DEBUG === 'true' || process.env
 /** When true, dry run: don't post, print message to terminal. */
 export const BLUESKY_DRY_RUN = process.env.BLUESKY_DRY_RUN === 'true' || process.env.BLUESKY_DRY_RUN === '1';
 export const USER_AGENT = process.env.USER_AGENT || 'Watcher in the Sky';
-/** Data directory for both DBs. Default ./data locally; Docker sets /home/node/app/data. Trailing slash stripped. */
-const DATA_DIR = (process.env.DATA_DIR || './data').replace(/\/$/, '');
+/** Data directory for DBs and media. Default ./data locally; Docker sets /home/node/app/data. Trailing slash stripped. */
+export const DATA_DIR = (process.env.DATA_DIR || './data').replace(/\/$/, '');
 
 /** String mode for aircraft photo provider, controlled via AIRCRAFT_PHOTO_ENABLED for back-compat.
  *  Allowed values:
@@ -64,6 +64,10 @@ export const AIRCRAFT_INFO_DB =
         : DATA_DIR + '/aircraft_info.db';
 /** Path to SQLite DB for tracking aircraft positions and post cooldowns. Derived from DATA_DIR when unset. */
 export const TRACKING_DB = process.env.TRACKING_DB || DATA_DIR + '/aircraft.db';
+/** Path to SQLite DB for circling event history (web UI). Derived from DATA_DIR when unset. */
+export const CIRCLING_HISTORY_DB = process.env.CIRCLING_HISTORY_DB || DATA_DIR + '/circling_history.db';
+/** Directory for circling screenshot / photo files served by the web UI. */
+export const CIRCLING_MEDIA_DIR = process.env.CIRCLING_MEDIA_DIR || DATA_DIR + '/circling_media';
 
 /** Detection loop interval (ms). Circling and zig-zag jobs run each interval. Default 15s. */
 export const DETECTION_INTERVAL_MS = parseInt(process.env.DETECTION_INTERVAL_MS || '15000', 10);

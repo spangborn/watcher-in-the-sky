@@ -17,13 +17,17 @@ import {
 } from './constants';
 import { RateLimitError } from './adsb/adsb';
 import { healthHandler } from './health/route';
+import { registerCirclingUiRoutes } from './ui/circlingRoutes';
 import * as log from './log';
 
 const app = express();
 app.get('/health', (req: express.Request, res: express.Response, next: express.NextFunction) => {
     healthHandler(req, res).catch(next);
 });
-app.listen(HEALTH_PORT, () => log.info(`Health server listening on port ${HEALTH_PORT}`));
+registerCirclingUiRoutes(app);
+app.listen(HEALTH_PORT, () =>
+    log.info(`Health & UI server listening on port ${HEALTH_PORT} (UI at /)`),
+);
 
 function ensureAircraftInfoDb(): void {
     if (!AIRCRAFT_INFO_DB) return;

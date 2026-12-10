@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Watcher in the Sky</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Sora:wght@400;500;600&display=swap"
+            rel="stylesheet"
+        />
+        <link rel="stylesheet" href="/styles.css" />
+    </head>
+    <body>
+        <div class="sky" aria-hidden="true"></div>
+        <header class="hero">
+            <p class="eyebrow">Live detections</p>
+            <h1>Watcher in the Sky</h1>
+            <p class="lede">Most recent circling aircraft in the watched airspace.</p>
+        </header>
+        <main>
+            <section class="panel" aria-labelledby="detections-heading">
+                <div class="panel-head">
+                    <h2 id="detections-heading">Recent circling</h2>
+                    <div id="status" class="status" role="status">Loading…</div>
+                </div>
+                <ol id="feed" class="feed"></ol>
+            </section>
+
+            <section class="panel errors-panel" aria-labelledby="errors-heading">
+                <div class="panel-head">
+                    <h2 id="errors-heading">Recent errors</h2>
+                    <div id="error-status" class="status" role="status">Loading…</div>
+                </div>
+                <ul id="error-list" class="error-list"></ul>
+            </section>
+        </main>
+        <script src="/app.js"></script>
+    </body>
+</html>

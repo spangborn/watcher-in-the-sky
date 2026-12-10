@@ -1,13 +1,20 @@
 import chalk from 'chalk';
+import { recordError } from './health/errorLog';
 
 /** Info / section headers */
 export const info = (s: string) => console.log(chalk.cyan(s));
 /** Success / positive outcomes */
 export const success = (s: string) => console.log(chalk.green(s));
-/** Warnings (rate limit, skipped) */
-export const warn = (s: string) => console.warn(chalk.yellow(s));
-/** Errors */
-export const err = (s: string) => console.error(chalk.red(s));
+/** Warnings (rate limit, skipped) — also kept for the web UI error log. */
+export const warn = (s: string) => {
+    recordError(s, 'warn');
+    console.warn(chalk.yellow(s));
+};
+/** Errors — also kept for the web UI error log. */
+export const err = (s: string) => {
+    recordError(s, 'error');
+    console.error(chalk.red(s));
+};
 /** Dim / secondary */
 export const dim = (s: string) => console.log(chalk.dim(s));
 /** Highlight a URL/link in a message */

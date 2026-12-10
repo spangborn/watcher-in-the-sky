@@ -6,6 +6,7 @@ import {
     wasPostedRecently,
     recordPosted,
 } from '../database/database';
+import { insertCirclingEvent } from '../database/circlingHistory';
 import {
     calculateCentroid,
     computeBearing,
@@ -343,6 +344,42 @@ export async function detectCirclingAircraft(nextCheckInMs?: number, aircraftDat
                         await recordPosted(hex);
                     } catch (err) {
                         log.warn(`Failed to record post time for ${hex}: ${err}`);
+                    }
+                    try {
+                        const altNum =
+                            typeof alt_baro === 'number'
+                                ? alt_baro
+                                : typeof alt_baro === 'string' && alt_baro !== 'ground'
+                                  ? Number(alt_baro)
+                                  : null;
+                        await insertCirclingEvent({
+                            detectedAt: Date.now(),
+                            hex,
+                            registration,
+                            flight: flight ?? null,
+                            aircraftType,
+                            operator,
+                            isMilitary: typeof ac.dbFlags === 'number' && (ac.dbFlags & 1) === 1,
+                            altBaro: altNum != null && Number.isFinite(altNum) ? altNum : null,
+                            gs: typeof ac.gs === 'number' ? ac.gs : null,
+                            squawk: ac.squawk ?? null,
+                            lat: centroid.lat,
+                            lon: centroid.lon,
+                            locality: reverseGeoProps?.locality ?? null,
+                            neighbourhood: reverseGeoProps?.neighbourhood ?? null,
+                            locationLabel: reverseGeoProps?.label ?? reverseGeoProps?.name ?? null,
+                            landmarkName: landmark?.name ?? null,
+                            landmarkMiles: landmark?.distanceMiles ?? null,
+                            curviness: curvyPeriod.curviness,
+                            message,
+                            viewUrl: link,
+                            screenshot: screenshot_data,
+                            photo: photo?.bytes ?? null,
+                            photoMimeType: photo?.mimeType ?? null,
+                            posted: true,
+                        });
+                    } catch (err) {
+                        log.warn(`Failed to record circling history for ${hex}: ${err}`);
                     }
                     log.success(`Posting to Bsky: ${message}`);
                     await clearAircraft(hex);
